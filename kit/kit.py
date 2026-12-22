@@ -3,15 +3,16 @@
 
 Запускается из клона кита (полного, не --depth 1: sync читает прошлые версии из истории git):
 
-    python kit/kit.py init   --project <корень проекта> [--ref <коммит|тег>]
-    python kit/kit.py sync   --project <корень проекта> [--ref ...] [--dry-run]
+    python kit/kit.py init   --project <корень проекта> [--ref <коммит|тег>] [--codex]
+    python kit/kit.py sync   --project <корень проекта> [--ref ...] [--dry-run] [--codex]
     python kit/kit.py status --project <корень проекта>
-    python kit/kit.py stamp  --project <корень проекта> [--ref ...]
-    python kit/kit.py take   --project <корень проекта> --path <файл ядра> [--path ...] [--ref ...]
+    python kit/kit.py stamp  --project <корень проекта> [--ref ...] [--codex]
+    python kit/kit.py take   --project <корень проекта> --path <файл ядра> [--path ...] [--ref ...] [--codex]
 
-Состав и тип файлов — kit/MANIFEST: core перезаписывается при sync, если в проекте его не правили;
-seed создаётся один раз при init и дальше принадлежит проекту. Версия кита в проекте —
-wiki/.kit-version. Только стандартная библиотека Python 3.8+ и git.
+Состав и тип файлов задают kit/MANIFEST и дополнительно kit/MANIFEST.codex при --codex.
+sync обновляет core, если в проекте его не правили. seed создаётся один раз и дальше
+принадлежит проекту. Версия и выбор Codex хранятся в wiki/.kit-version.
+Только стандартная библиотека Python 3.8+ и git.
 """
 import argparse
 import difflib
@@ -42,8 +43,13 @@ def read_at(sha, relpath):
     return r.stdout.decode("utf-8") if r.returncode == 0 else None
 
 
-def manifest_at(sha):
+def manifest_at(sha, codex=False):
     text = read_at(sha, "kit/MANIFEST")
+    if codex:
+        extra = read_at(sha, "kit/MANIFEST.codex")
+        if extra is None:
+            sys.exit(f"В версии {sha[:12]} нет профилей Codex. Выберите версию с kit/MANIFEST.codex.")
+        text = (text or "") + "\n" + extra
     if text is None:
         return {}
     entries = {}
@@ -96,8 +102,11 @@ def read_stamp(project):
     return fields
 
 
-def write_stamp(project, sha):
-    write_project(project, STAMP, f"ref: {sha}\nversion: {version_at(sha)}\nsource: {SOURCE}\n")
+def write_stamp(project, sha, codex):
+    content = f"ref: {sha}\nversion: {version_at(sha)}\nsource: {SOURCE}\n"
+    if codex:
+        content += "codex: true\n"
+    write_project(project, STAMP, content)
 
 
 def diff(a, b, label_a, label_b):
@@ -108,18 +117,18 @@ def diff(a, b, label_a, label_b):
     return "\n".join(lines)
 
 
-def cmd_init(project, ref):
+def cmd_init(project, ref, codex):
     if read_stamp(project):
         sys.exit(f"{STAMP} уже есть — проект развёрнут, нужен sync, а не init.")
     sha = resolve(ref)
     created, skipped = [], []
-    for path, kind in manifest_at(sha).items():
+    for path, kind in manifest_at(sha, codex).items():
         if (project / path).exists():
             skipped.append(f"{kind}  {path}")
             continue
         write_project(project, path, read_at(sha, f"template/{path}"))
         created.append(f"{kind}  {path}")
-    write_stamp(project, sha)
+    write_stamp(project, sha, codex)
     print(f"init: кит {version_at(sha)} ({sha[:12]}) → {project}")
     print("создано:\n  " + ("\n  ".join(created) or "—"))
     if skipped:
@@ -127,12 +136,14 @@ def cmd_init(project, ref):
         print("Если среди них core — следующий sync покажет их расхождение с китом как конфликт.")
 
 
-def cmd_sync(project, ref, dry_run):
+def cmd_sync(project, ref, dry_run, codex):
     stamp = read_stamp(project)
     if not stamp:
         sys.exit(f"нет {STAMP} — проект не развёрнут китом: init (или миграция, kit/INSTALL.md).")
     base, new = resolve(stamp["ref"]), resolve(ref)
-    base_m, new_m = manifest_at(base), manifest_at(new)
+    # При первом подключении файлы Codex ещё не принадлежали киту в этом проекте.
+    base_m = manifest_at(base, stamp.get("codex") == "true")
+    new_m = manifest_at(new, codex)
     report = {"updated": [], "added": [], "same": [], "conflict": [], "removed": []}
     conflicts = []
     for path, kind in new_m.items():
@@ -183,9 +194,10 @@ def cmd_sync(project, ref, dry_run):
         return
     if conflicts:
         print(f"\nВерсия в {STAMP} не сдвинута. Разрешить конфликты (kit/INSTALL.md §Конфликты), затем:\n"
-              f"  python \"{Path(__file__).resolve()}\" stamp --project \"{project}\" --ref {new}")
+              f"  python \"{Path(__file__).resolve()}\" stamp --project \"{project}\" --ref {new}"
+              + (" --codex" if codex else ""))
     else:
-        write_stamp(project, new)
+        write_stamp(project, new, codex)
         print(f"\n{STAMP} → {version_at(new)}")
 
 
@@ -196,7 +208,7 @@ def cmd_status(project):
     base, head = resolve(stamp["ref"]), resolve("HEAD")
     print(f"проект на ките {version_at(base)} ({base[:12]}); в клоне кита — {version_at(head)} ({head[:12]})"
           + ("" if base == head else " → есть обновление, sync"))
-    for path, kind in manifest_at(base).items():
+    for path, kind in manifest_at(base, stamp.get("codex") == "true").items():
         if kind != "core":
             continue
         ours = read_project(project, path)
@@ -206,12 +218,12 @@ def cmd_status(project):
         print(f"  core  {path}: {state}")
 
 
-def cmd_take(project, ref, paths):
+def cmd_take(project, ref, paths, codex):
     """Взять версию кита для файлов ядра — исход конфликта «взять версию кита»."""
     if not paths:
         sys.exit("take: укажите --path <файл ядра> (можно несколько раз).")
     sha = resolve(ref)
-    manifest = manifest_at(sha)
+    manifest = manifest_at(sha, codex)
     for path in paths:
         path = path.replace("\\", "/")
         if manifest.get(path) != "core":
@@ -220,9 +232,11 @@ def cmd_take(project, ref, paths):
         print(f"взята версия кита {version_at(sha)} ({sha[:12]}): {path}")
 
 
-def cmd_stamp(project, ref):
+def cmd_stamp(project, ref, codex):
     sha = resolve(ref)
-    write_stamp(project, sha)
+    if codex:
+        manifest_at(sha, codex=True)  # Не ставить отметку для версии без профилей.
+    write_stamp(project, sha, codex)
     print(f"{STAMP} → {version_at(sha)} ({sha[:12]})")
 
 
@@ -234,21 +248,23 @@ def main():
     ap.add_argument("--project", required=True, type=Path, help="корень проекта")
     ap.add_argument("--ref", default="HEAD", help="версия кита: коммит или тег (по умолчанию — текущий HEAD клона)")
     ap.add_argument("--dry-run", action="store_true", help="sync: только показать, ничего не писать")
+    ap.add_argument("--codex", action="store_true", help="подключить AGENTS.md и семь профилей Codex")
     ap.add_argument("--path", action="append", help="take: файл ядра, для которого взять версию кита")
     a = ap.parse_args()
     project = a.project.resolve()
     if not project.is_dir():
         sys.exit(f"нет каталога {project}")
+    codex = a.codex or (read_stamp(project) or {}).get("codex") == "true"
     if a.command == "init":
-        cmd_init(project, a.ref)
+        cmd_init(project, a.ref, codex)
     elif a.command == "sync":
-        cmd_sync(project, a.ref, a.dry_run)
+        cmd_sync(project, a.ref, a.dry_run, codex)
     elif a.command == "status":
         cmd_status(project)
     elif a.command == "take":
-        cmd_take(project, a.ref, a.path)
+        cmd_take(project, a.ref, a.path, codex)
     else:
-        cmd_stamp(project, a.ref)
+        cmd_stamp(project, a.ref, codex)
 
 
 if __name__ == "__main__":

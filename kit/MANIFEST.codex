@@ -1,0 +1,9 @@
+# Необязательное ядро Codex. Подключается при init или sync с --codex.
+core  AGENTS.md
+core  .codex/agents/scout.toml
+core  .codex/agents/analyst.toml
+core  .codex/agents/investigator.toml
+core  .codex/agents/implementer.toml
+core  .codex/agents/reviewer.toml
+core  .codex/agents/verifier.toml
+core  .codex/agents/doc-auditor.toml

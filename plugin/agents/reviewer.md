@@ -3,6 +3,7 @@ name: reviewer
 description: "Ревью готовой правки в свежем контексте, до финала задачи: сверка diff с постановкой, инвариантами QUICK_REF, C-NN и принципами CLAUDE.md, поиск тихих отказов. Только читает и выносит вердикт."
 tools: Read, Grep, Glob, Bash
 model: opus
+effort: high
 color: red
 ---
 

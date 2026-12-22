@@ -10,7 +10,7 @@
     {
       "name": "agent-wiki",
       "source": "./plugin",
-      "description": "Роли субагентов (scout, implementer, reviewer, verifier, investigator, doc-auditor) и скиллы: brief — бриф фичи, init / sync / upstream — развёртывание и обновление кита agent-wiki-template в проектах"
+      "description": "Роли субагентов (scout, implementer, reviewer, verifier, ui-verifier, investigator, doc-auditor, analyst) и скиллы: brief — бриф фичи, init / sync / upstream — развёртывание и обновление кита agent-wiki-template в проектах"
     }
   ]
 }
